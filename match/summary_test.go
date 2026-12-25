@@ -50,10 +50,10 @@ func fixtureFile(tb testing.TB, name string) []byte {
 	return data
 }
 
-// fixtureFile1390 returns one replay of fixture.V1390.
-func fixtureFile1390(tb testing.TB, name string) []byte {
+// fixtureFileIn returns one replay of fixture.Repeats in version v.
+func fixtureFileIn(tb testing.TB, v uint32, name string) []byte {
 	tb.Helper()
-	data, err := os.ReadFile(fixture.Path1390(tb, "..", name))
+	data, err := os.ReadFile(fixture.PathIn(tb, "..", v, name))
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -66,8 +66,8 @@ func game(s fwrtest.Setup, end ...[]byte) []byte {
 	return gameIn(1383, s, end)
 }
 
-// gameIn is game for header version 1383 or 1390, with the records of end,
-// given as 1383 writes them, at the version's types.
+// gameIn is game for header version 1383, 1390 or 1400: it turns the records
+// of end, given as 1383 writes them, into the version's.
 func gameIn(v uint32, s fwrtest.Setup, end [][]byte) []byte {
 	retype, extra := inVersion(v, s)
 	recs := [][]byte{
@@ -84,9 +84,12 @@ func gameIn(v uint32, s fwrtest.Setup, end [][]byte) []byte {
 // inVersion returns what turns a record as header version 1383 writes it
 // into one of version v, and the header bytes of setup s in version v.
 func inVersion(v uint32, s fwrtest.Setup) (func([]byte) []byte, []byte) {
-	if v == 1390 {
-		s.Date = "20261023_195552"
+	s.Date = "20261023_195552"
+	switch v {
+	case 1390:
 		return fwrtest.In1390, s.Extra1390()
+	case 1400:
+		return fwrtest.In1400, s.Extra1400()
 	}
 	return slices.Clone[[]byte], s.Extra()
 }
@@ -170,12 +173,19 @@ func TestBuildFixtures(t *testing.T) {
 	}
 }
 
-// TestBuildFixtures1390: the v1.39.0 replays build without warnings or
-// invalid records, with a state point for every snapshot up to the first
-// that names the winner, and with the header fields of their v1.38.2
-// twins. Where a twin's scenario ran the same inputs, the player's
+// TestBuildFixturesLater: the v1.39.0 and v1.40.0 replays build without
+// warnings or invalid records, with a state point for every snapshot up to
+// the first that names the winner, and with the header fields of their
+// v1.38.2 twins. Where a twin's scenario ran the same inputs, the player's
 // commands are the same kinds in the same order.
-func TestBuildFixtures1390(t *testing.T) {
+func TestBuildFixturesLater(t *testing.T) {
+	for _, v := range fixture.Later {
+		checkBuildFixtures(t, v)
+	}
+}
+
+func checkBuildFixtures(t *testing.T, v uint32) {
+	t.Helper()
 	sameInputs := map[string]bool{
 		"devices.fwr": true, "economy-storage.fwr": true, "probe-delete.fwr": true, "probe-node.fwr": true,
 		"skirmish-idle.fwr": true, "skirmish-quit.fwr": true, "struts-materials-1-4.fwr": true,
@@ -192,9 +202,9 @@ func TestBuildFixtures1390(t *testing.T) {
 		}
 		return out
 	}
-	for _, name := range fixture.V1390 {
+	for _, name := range fixture.Repeats {
 		invalid, snaps, ended := 0, 0, false
-		s, err := Build(t.Context(), bytes.NewReader(fixtureFile1390(t, name)), Options{Observe: func(_ stream.Record, _ int64, m msg.Message) {
+		s, err := Build(t.Context(), bytes.NewReader(fixtureFileIn(t, v, name)), Options{Observe: func(_ stream.Record, _ int64, m msg.Message) {
 			switch m := m.(type) {
 			case *msg.Invalid:
 				invalid++
@@ -208,17 +218,17 @@ func TestBuildFixtures1390(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s.FormatVersion != 1390 || len(s.Warnings) > 0 || invalid > 0 || s.Truncated || s.State == nil || len(s.State.Frames) != snaps || len(s.DeviceTypes) == 0 {
+		if s.FormatVersion != v || len(s.Warnings) > 0 || invalid > 0 || s.Truncated || s.State == nil || len(s.State.Frames) != snaps || len(s.DeviceTypes) == 0 {
 			t.Errorf("%s: version %d, warnings %q, %d invalid, truncated %v, state %v", name, s.FormatVersion, s.Warnings, invalid, s.Truncated, s.State != nil)
 			continue
 		}
 		twin := buildFile(t, fixtureFile(t, name))
 		if !reflect.DeepEqual(s.Options, twin.Options) || s.Map != twin.Map || !reflect.DeepEqual(s.Players, twin.Players) ||
 			!reflect.DeepEqual(s.AI, twin.AI) || len(s.Commanders) != len(twin.Commanders) {
-			t.Errorf("%s: header fields %+v, twin %+v", name, s, twin)
+			t.Errorf("%d %s: header fields %+v, twin %+v", v, name, s, twin)
 		}
 		if sameInputs[name] && !reflect.DeepEqual(kinds(s), kinds(twin)) {
-			t.Errorf("%s: commands %v, twin %v", name, kinds(s), kinds(twin))
+			t.Errorf("%d %s: commands %v, twin %v", v, name, kinds(s), kinds(twin))
 		}
 	}
 }
@@ -235,9 +245,9 @@ func TestBuildRanked(t *testing.T) {
 	}
 }
 
-// TestBuild1390: a version 1390 replay gives the summary its records give
-// in 1383, the ranked result included.
-func TestBuild1390(t *testing.T) {
+// TestBuildLater: a version 1390 or 1400 replay gives the summary its
+// records give in 1383, the ranked result included.
+func TestBuildLater(t *testing.T) {
 	end := [][]byte{fwrtest.Place(1, 101, 3, 5, 6, -1), fwrtest.Scrap(1, 101, 9), fwrtest.Ability(2), won(2)}
 	ranked := append([][]byte{fwrtest.Result(0, 2, 101, testSteamID)}, end...)
 	for _, c := range []struct {
@@ -246,9 +256,11 @@ func TestBuild1390(t *testing.T) {
 		source string
 	}{{duel(false), end, SourceSnapshot}, {duel(true), ranked, SourceRanked}} {
 		want := buildFile(t, game(c.setup, c.end...))
-		want.FormatVersion = 1390
-		if got := buildFile(t, gameIn(1390, c.setup, c.end)); !reflect.DeepEqual(got, want) || got.Result == nil || got.Result.Source != c.source {
-			t.Errorf("got  %+v\nwant %+v", got, want)
+		for _, v := range []uint32{1390, 1400} {
+			want.FormatVersion = v
+			if got := buildFile(t, gameIn(v, c.setup, c.end)); !reflect.DeepEqual(got, want) || got.Result == nil || got.Result.Source != c.source {
+				t.Errorf("got  %+v\nwant %+v", got, want)
+			}
 		}
 	}
 	noSync := fwrtest.File(fwrtest.Header{Version: 1390, Frames: 4}, fwrtest.Record(fwrtest.In1390(fwrtest.Tick(4)), true))

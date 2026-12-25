@@ -5,6 +5,7 @@ package msg
 import (
 	"encoding/binary"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -58,13 +59,15 @@ func TestResult(t *testing.T) {
 	if DefaultRegistry().Lookup(TypeResult, 1384) != nil {
 		t.Error("decoder at version 1384")
 	}
-	// Version 1390 writes the same layout as type 0xbf.
-	p := result(0, 2, 102, id, id)
-	p[0], p[17] = 0xbf, 0xbf
-	if fn := DefaultRegistry().Lookup(0xbf, 1390); fn == nil {
-		t.Error("no decoder for 0xbf in version 1390")
-	} else if m, err := fn(p); err != nil || !reflect.DeepEqual(m, &Result{Winner: 2, Team: 102, SteamID: id, Rating: 1258}) {
-		t.Errorf("version 1390: %#v, %v", m, err)
+	// From version 1390 on the type is 0xbf; 1400 is 8 bytes shorter.
+	for v, cut := range map[uint32]int{1390: 0, 1400: 8} {
+		p := result(0, 2, 102, id, id)
+		p[0], p[17] = 0xbf, 0xbf
+		if fn := DefaultRegistry().Lookup(0xbf, v); fn == nil {
+			t.Errorf("no decoder for 0xbf in version %d", v)
+		} else if m, err := fn(slices.Delete(p, 1, 1+cut)); err != nil || !reflect.DeepEqual(m, &Result{Winner: 2, Team: 102, SteamID: id, Rating: 1258}) {
+			t.Errorf("version %d: %#v, %v", v, m, err)
+		}
 	}
 }
 
@@ -104,22 +107,28 @@ func TestScreenshot(t *testing.T) {
 	}
 }
 
-// TestScreenshot1390: type 0xe6 in version 1390, with the BGRA pixel
-// format the game writes there.
-func TestScreenshot1390(t *testing.T) {
-	dec := DefaultRegistry().Lookup(0xe6, 1390)
-	if dec == nil {
-		t.Fatal("no decoder")
-	}
-	p := screenshot(4, 2, 4, 32)
-	p[0], p[17] = 0xe6, 0xe6
-	binary.LittleEndian.PutUint32(p[36:], 0x80e1)
-	m, err := dec(p)
-	if err != nil || !reflect.DeepEqual(m, &Screenshot{Width: 4, Height: 2, Depth: 4, Format: 0x80e1, Frame: 101, Flag: true}) || m.MsgType() != TypeScreenshot {
-		t.Errorf("%#v, %v", m, err)
-	}
-	p[17] = TypeScreenshot
-	if m, err := dec(p); err == nil {
-		t.Errorf("byte 17 %#02x: decodes to %#v", p[17], m)
+// TestScreenshotMoved: type 0xe6 from version 1390 on, with the BGRA pixel
+// format the game writes there, and 8 bytes shorter from 1400 on.
+func TestScreenshotMoved(t *testing.T) {
+	for v, cut := range map[uint32]int{1390: 0, 1400: 8} {
+		dec := DefaultRegistry().Lookup(0xe6, v)
+		if dec == nil {
+			t.Fatalf("version %d: no decoder", v)
+		}
+		p := screenshot(4, 2, 4, 32)
+		p[0], p[17] = 0xe6, 0xe6
+		binary.LittleEndian.PutUint32(p[36:], 0x80e1)
+		p = slices.Delete(p, 1, 1+cut)
+		m, err := dec(p)
+		if err != nil || !reflect.DeepEqual(m, &Screenshot{Width: 4, Height: 2, Depth: 4, Format: 0x80e1, Frame: 101, Flag: true}) || m.MsgType() != TypeScreenshot {
+			t.Errorf("version %d: %#v, %v", v, m, err)
+		}
+		if m, err := dec(p[:44-cut]); err == nil {
+			t.Errorf("version %d: head only: decodes to %#v", v, m)
+		}
+		p[17-cut] = TypeScreenshot
+		if m, err := dec(p); err == nil {
+			t.Errorf("version %d: byte 17 %#02x: decodes to %#v", v, p[17-cut], m)
+		}
 	}
 }

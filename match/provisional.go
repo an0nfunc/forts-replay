@@ -13,7 +13,7 @@ const ProvisionalPrefix = "provisional: "
 // below v. A version below the oldest known one has no layout: the last
 // result, ok, is then false.
 func Layout(v uint32) (uint32, bool, bool) {
-	for _, l := range [...]uint32{1390, 1383} { // the known layouts, newest first
+	for _, l := range [...]uint32{1400, 1390, 1383} { // the known layouts, newest first
 		if l <= v {
 			return l, l != v, true
 		}

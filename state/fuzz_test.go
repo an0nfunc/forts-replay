@@ -16,9 +16,11 @@ func FuzzParse(f *testing.F) {
 	gap := synthetic()
 	gap.Gap, gap.Devices = []byte{1, 0}, gap.Devices[:1]
 	seeds = append(seeds, gap.Payload())
-	v1390 := synthetic()
-	v1390.Version = 1390
-	seeds = append(seeds, v1390.Payload())
+	for _, v := range []uint32{1390, 1400} {
+		later := synthetic()
+		later.Version = v
+		seeds = append(seeds, later.Payload())
+	}
 	for _, c := range []struct {
 		name  string
 		frame int64
@@ -32,6 +34,7 @@ func FuzzParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, payload []byte, start int) {
 		checkParse(t, 1383, payload, start)
 		checkParse(t, 1390, payload, start)
+		checkParse(t, 1400, payload, start)
 	})
 }
 

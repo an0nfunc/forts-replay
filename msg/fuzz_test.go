@@ -17,14 +17,16 @@ func FuzzDecoder(f *testing.F) {
 	for _, b := range fixture.AllBlocks(f, "..") {
 		f.Add(b)
 	}
-	_, blocks := fixture.Read1390(f, "..", "probe-delete.fwr")
-	f.Add(blocks[0])
+	for _, v := range fixture.Later {
+		_, blocks := fixture.ReadIn(f, "..", v, "probe-delete.fwr")
+		f.Add(blocks[0])
+	}
 	f.Add(records(0xe1, 0xbe, 0x95))
 	f.Add(probeRecords(f))
 	f.Add(fieldRecords())
 	f.Add(bytes.Join([][]byte{fwrtest.Record(result(0, 1, 101, 7, 7), false), fwrtest.Record(screenshot(4, 2, 4, 32), false)}, nil))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		for _, v := range []uint32{1383, 1390} {
+		for _, v := range []uint32{1383, 1390, 1400} {
 			d := NewDecoder(stream.New(data), DefaultRegistry(), v, Options{})
 			for d.Next() {
 				if d.Message() == nil {

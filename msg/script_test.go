@@ -58,3 +58,34 @@ func TestScriptCall(t *testing.T) {
 		}
 	}
 }
+
+// TestFields1400 reads version 1400 records built byte by byte: the texts of
+// a script call, and every field of a hover.
+func TestFields1400(t *testing.T) {
+	r := DefaultRegistry()
+	for _, c := range []struct {
+		typ    byte
+		n      int
+		fields map[int]string
+		want   Message
+	}{
+		{0xea, 400, map[int]string{16: "OnStreamComplete", 144: "1, true", 336: "UpdateScriptStreamCompletion"},
+			&ScriptCall{Name: "OnStreamComplete", Args: "1, true"}},
+		{0x95, 45, map[int]string{
+			12: "\x02", 20: "\x01\x02", 22: "\x03\x04", 24: "\x05\x06\x07\x08", 32: "\x09\x0a",
+			34: "\x06", 35: "\x0b", 36: "\x0c", 37: "\x0d", 38: "\x0e",
+		}, &Hover{
+			Player: 2, NodeA: 0x0201, NodeB: 0x0403, Device: 0x08070605, Terrain: 0x0a09,
+			HoverKind: 6, Material: 11, BuildType: 12, Buttons: 13, Feedback: 14,
+		}},
+	} {
+		p := make([]byte, c.n)
+		p[0], p[9] = c.typ, c.typ
+		for off, s := range c.fields {
+			copy(p[off:], s)
+		}
+		if m, err := r.Lookup(c.typ, 1400)(p); err != nil || !reflect.DeepEqual(m, c.want) {
+			t.Errorf("%#02x: %#v, %v, want %#v", c.typ, m, err, c.want)
+		}
+	}
+}

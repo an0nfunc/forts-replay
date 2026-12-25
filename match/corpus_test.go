@@ -12,14 +12,15 @@ import (
 	"testing"
 
 	"github.com/an0nfunc/forts-replay/msg"
+	"github.com/an0nfunc/forts-replay/state"
 	"github.com/an0nfunc/forts-replay/stream"
 )
 
 // TestCorpus builds every replay under $FWR_CORPUS, a directory of replays
 // outside the repository; CI does not set it. Replays of header versions
-// 1383 and 1390 must build without warnings or invalid records; in those
-// with more than one player entry, every entry must hold a SteamID; ranked
-// ones must carry the game's result and the recorder's SteamID. Every
+// 1383, 1390 and 1400 must build without warnings or invalid records; in
+// those with more than one player entry, every entry must hold a SteamID;
+// ranked ones must carry the game's result and the recorder's SteamID. Every
 // snapshot state must decode.
 func TestCorpus(t *testing.T) {
 	root := os.Getenv("FWR_CORPUS")
@@ -58,7 +59,7 @@ func TestCorpus(t *testing.T) {
 		case err != nil:
 			t.Errorf("%s: %v", rel, err)
 			return nil
-		case s.FormatVersion != 1383 && s.FormatVersion != 1390:
+		case !state.Decodes(s.FormatVersion):
 			return nil
 		case fileFailed > 0:
 			t.Errorf("%s: %d of %d snapshot states do not decode", rel, fileFailed, fileSnaps)

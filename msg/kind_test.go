@@ -14,7 +14,7 @@ func TestKindNames(t *testing.T) {
 			continue
 		}
 		name := KindName(typ)
-		for _, v := range []uint32{1383, 1390} {
+		for _, v := range []uint32{1383, 1390, 1400} {
 			if rt, ok := RecordType(typ, v); ok && r.Lookup(rt, v) != nil && name == "" {
 				t.Errorf("version %d: type %#02x has a decoder and no kind name", v, typ)
 			}

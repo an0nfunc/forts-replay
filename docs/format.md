@@ -1,6 +1,6 @@
 # Forts replay format
 
-Status: what is known as of game v1.38.2 (header version 1383) and v1.39.0 (header version 1390). The layouts are those of 1383; a "Version 1390" note says where 1390 differs. All integers are little-endian. "Candidate" marks a reading that is consistent with the samples but not confirmed.
+Status: what is known as of game v1.38.2 (header version 1383), v1.39.0 (header version 1390) and v1.40.0 (header version 1400). The layouts are those of 1383; a "Version 1390" or "Version 1400" note says where that version differs. Version 1400 keeps every change of 1390. All integers are little-endian. "Candidate" marks a reading that is consistent with the samples but not confirmed.
 
 A game update can raise the header version without changing the format. The parser decodes a header version it does not know with the closest known layout below it, provisionally: the result stands only when the header decodes, every player has a SteamID when there are two or more, the commander names decode, the ticks and syncs keep the structure "Ticks and syncs" describes, and no record of a decoded type fails to decode. Otherwise the replay is summarised as a version without a layout, with no header fields. Either way `fwr info` adds a warning that starts with `provisional: `. A version below 1383 has no layout.
 
@@ -12,7 +12,7 @@ A replay is a header followed by blocks up to the end of the file. There is no t
 
 | Offset | Type | Meaning |
 |---|---|---|
-| 0 | u32 | 1383 in replays from game v1.38.2, 1390 from v1.39.0. Candidate format version. The game's own version appears only in the default file name, `v1.38.2_<map>_<date>_<time>.fwr`, and from v1.39.0 on `Forts v1.39.0_<map>_<date>_<time>.fwr`. |
+| 0 | u32 | 1383 in replays from game v1.38.2, 1390 from v1.39.0, 1400 from v1.40.0. Candidate format version. The game's own version appears only in the default file name, `v1.38.2_<map>_<date>_<time>.fwr`, and from v1.39.0 on `Forts v1.39.0_<map>_<date>_<time>.fwr`. A fourth version number is left out: v1.40.0.1 writes `Forts v1.40.0_`. |
 | 4 | u8 | 0 |
 | 5 | u32 | Total physics frames. The simulation runs at 25 Hz. |
 | 9 | u32 | 2, also in games with one player or eight. Candidate side count. |
@@ -53,6 +53,7 @@ After the map files:
 | u32 | 0, 1 or 2. Candidate: AI difficulty. |
 | u32 | Player ID of the client that recorded the replay |
 | i32 | That player's team; -3 when it spectates |
+| 8 bytes | Version 1400 only: 0 in single-player games. Not decoded. |
 | u32 n | Player entries, spectators included |
 | n × 101 bytes | Player entries (below) |
 | u32 | 0xa1a1a1a1 |
@@ -85,7 +86,7 @@ A match has two sides. A team ID is the side plus 100 times the fort: 101, 201, 
 
 ### Commander names
 
-The 100 bytes at 0x50c (0x522 in version 1390) hold two 50-byte blocks: side 1's commander save-name, then side 2's, each NUL-terminated UTF-8, XOR-masked with a byte stream derived from the u32 array at 0x37c (0x392). The mask is the same in both versions. An empty name means the side had no commander, as in sandbox games; a block with no NUL holds no name. Bytes past a NUL are save-time padding.
+The 100 bytes at 0x50c (0x522 in version 1390) hold two 50-byte blocks: side 1's commander save-name, then side 2's, each NUL-terminated UTF-8, XOR-masked with a byte stream derived from the u32 array at 0x37c (0x392). The mask is the same in all three versions. An empty name means the side had no commander, as in sandbox games; a block with no NUL holds no name. Bytes past a NUL are save-time padding.
 
 The mask: seed = the u32 at index 73 of the array, XOR 0x67e36aed. For each byte, advance the state s = s × 1103515245 + 12345 (mod 2^32); the output is fifteen bits: when bit 31 of s is set, (s + 0xffff, mod 2^32) >> 16, else s >> 16, masked with 0x7fff. The output, 0 to 32767, narrows to the mask byte in 32-bit floats: out × (1/32767) computed as a double and narrowed to a float, times 255 plus 0.5, truncated to an integer.
 
@@ -135,6 +136,8 @@ Payloads start with the type byte, then 16 bytes that are zero in single-player 
 | 0xe2 | about 2.4 MB | Screenshot, see "Screenshots" |
 
 **Version 1390** moves record types: the input records and chat (0x92 to 0x9a) by 3, and the ranked result and every type from the tick (0xbe) to the script call (0xe6) by 4. Lengths, byte 17 and payload layouts stay. The new types overlap old ones, so a decoder picks the table by header version. This document names types by their 1383 IDs.
+
+**Version 1400** has 8 bytes instead of 16 between the type byte and the second type byte, so what this document calls byte 17 is at offset 9. Every later field is 8 bytes earlier than given here, and the record is 8 bytes shorter. Snapshots and the script call also gain bytes, see "Snapshot header" and "Script calls".
 
 | 1383 | 1390 | Records |
 |---|---|---|
@@ -258,7 +261,7 @@ Not recorded: camera moves, pause (paused time has no frames), weapon facing, ai
 
 ### IDs
 
-- **Type IDs** (0xd2 u32@32, 0x92 u8@44) index the match's table of weapons followed by devices. The table depends on the loaded options, not on the commander: the battery is 37 in a sandbox game and 38 in a skirmish whose options add `rapidfire`. Ammunition placed like a device has IDs past the weapons and devices (52 and 53 in a sandbox game). Commands carry only the number; a snapshot's device table pairs each type ID with the device's save-name (see "World state"). The table also changes between game versions: with the options `repair_station`, `weapon_pack`, `dlc1_portal_skirmish`, `dlc1_weapons_skirmish` and `dlc3`, v1.39.0 has `watercannon` at 4, and every later weapon and every device is one higher than in v1.38.2 (`fireball_cannon` 22, battery 38), while a v1.39.0 lobby game without `weapon_pack` has the v1.38.2 IDs.
+- **Type IDs** (0xd2 u32@32, 0x92 u8@44) index the match's table of weapons followed by devices. The table depends on the loaded options and on the commanders of both sides. The battery is 37 in a v1.38.2 sandbox game. With `commander-iba-turtle` on either side, `sniper`, every weapon after it and every device are one higher, and with `commander-da-overclocker`, every device after `battery`. Ammunition placed like a device has IDs past the weapons and devices (52 and 53 in a sandbox game). Commands carry only the number; a snapshot's device table pairs each type ID with the device's save-name (see "World state"). The table also changes between game versions: with the options `repair_station`, `weapon_pack`, `dlc1_portal_skirmish`, `dlc1_weapons_skirmish` and `dlc3`, v1.39.0 has `watercannon` at 4, and every later weapon and every device is one higher than in v1.38.2 (`fireball_cannon` 22, battery 38), while a v1.39.0 lobby game without `weapon_pack` has the v1.38.2 IDs.
 - **Materials** (0xcb u32@52, 0xcd u32@44, 0x92 u8@43), by their build bar names: 0 bracing (the wood strut), 1 backbracing, 3 armour, 4 door, 6 shield, 7 rope, 9 portal.
 
 ## Script calls (type 0xe6)
@@ -271,11 +274,13 @@ Not recorded: camera moves, pause (paused time has no frames), weapon facing, ai
 
 Both fields hold printable ASCII up to their NUL; the parser reports a record that breaks this as invalid. The bytes after a NUL are usually zero but can hold leftovers. Bytes 1 to 16 are zero when the sender is 0.
 
-Functions seen in v1.38.2 and v1.39.0:
+**Version 1400** has a third text field after the arguments, char[64], which makes the record 400 bytes long. Candidate: the game function that made the call.
+
+Functions seen in v1.38.2 to v1.40.0:
 
 | Function | Sender | Arguments |
 |---|---|---|
-| `OnStreamComplete` | game | a number and `true`; `1, true` at frame 80, in v1.38.2 in skirmishes only, in v1.39.0 in every game |
+| `OnStreamComplete` | game | a number and `true`; `1, true` at frame 80, in v1.38.2 in skirmishes only, from v1.39.0 on in every game |
 | `OnDeviceSelected` | game | the selected device's name in quotes, such as `"reactor"` |
 | `OnBuildError` | game | a number; 8 in v1.39.0 for a click with a locked technology slot selected |
 | `FireWeapon` | player | a number, a `Vec` world position and two numbers |
@@ -312,7 +317,7 @@ These types stay raw (`msg.Raw`). Counts are from 103 v1.38.2 replays: 38 multip
 
 The game writes it when a ranked match ends, 8 to 128 frames after the last snapshot before the end. One sample also holds the other client's record, two frames apart. Other games have none.
 
-In version 1390 its type is 0xbf, moved by 4, with the same layout.
+In version 1390 its type is 0xbf, moved by 4, with the same layout. There is no version 1400 sample of it; the parser expects type 0xbf and 77 bytes.
 
 | Offset | Type | Meaning |
 |---|---|---|
@@ -358,7 +363,9 @@ The first snapshot after the match ends adds `gameEnded = true` and `gameWinner 
 
 ### Snapshot header
 
-The binary layout below is known for header versions 1383 and 1390. It holds in all 8,967 snapshots of 105 v1.38.2 replays and all 676 snapshots of 14 v1.39.0 replays. Offsets are into the payload, byte 0 being the type.
+The binary layout below is that of header versions 1383 and 1390. It holds in all 8,967 snapshots of 105 v1.38.2 replays and all 676 snapshots of 14 v1.39.0 replays. Offsets are into the payload, byte 0 being the type.
+
+**Version 1400** has these tables 8 bytes earlier, at offsets 53 to 3012. Between them and the player table it adds 8 bytes, as the file header does. They are 0 in single-player games.
 
 | Offset | Type | Meaning |
 |---|---|---|
