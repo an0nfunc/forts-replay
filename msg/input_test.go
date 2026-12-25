@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/an0nfunc/forts-replay/internal/fixture"
@@ -62,7 +63,7 @@ func firstAt(ms []framed, frame int64, typ byte) Message {
 }
 
 // TestLayouts pins each typed record's length, byte 17 and version range,
-// in version 1383 and at its version 1390 type.
+// in version 1383 and as versions 1390 and 1400 write it.
 func TestLayouts(t *testing.T) {
 	layouts := []struct {
 		t   byte
@@ -99,20 +100,26 @@ func TestLayouts(t *testing.T) {
 		{TypeScriptCall, 344, TypeScriptCall, TypeScriptCall},
 	}
 	r := DefaultRegistry()
-	for _, v := range []uint32{1383, 1390} {
+	for _, v := range []uint32{1383, 1390, 1400} {
 		for _, l := range layouts {
 			rt, ok := RecordType(l.t, v)
 			if !ok {
-				continue // the ranked result in 1390, see TestResult
+				t.Errorf("version %d: no record type for %#02x", v, l.t)
+				continue
 			}
-			checkLayout(t, r, v, rt, l.t, l.n, rt-(l.t-l.b17), rt-(l.t-l.alt))
+			n := l.n
+			if v == 1400 && l.t == TypeScriptCall {
+				n += 64
+			}
+			checkLayout(t, r, v, rt, l.t, n, rt-(l.t-l.b17), rt-(l.t-l.alt))
 		}
 	}
 }
 
 // checkLayout checks the decoder of record type rt in version v: it decodes
 // records of n bytes with byte 17 b17 or alt to a message of type typ, and
-// only those.
+// only those. n and the offsets are those of version 1383, before version
+// 1400 drops 8 bytes after the type.
 func checkLayout(t *testing.T, r *Registry, v uint32, rt, typ byte, n int, b17, alt byte) {
 	t.Helper()
 	for _, other := range []uint32{v - 1, v + 1} {
@@ -120,9 +127,15 @@ func checkLayout(t *testing.T, r *Registry, v uint32, rt, typ byte, n int, b17, 
 			t.Errorf("%d %#02x: decoder at version %d", v, rt, other)
 		}
 	}
-	dec := r.Lookup(rt, v)
-	if dec == nil {
+	fn := r.Lookup(rt, v)
+	if fn == nil {
 		t.Fatalf("%d %#02x: no decoder", v, rt)
+	}
+	dec := func(p []byte) (Message, error) {
+		if v >= 1400 {
+			p = slices.Delete(p, 1, 9)
+		}
+		return fn(p)
 	}
 	m, err := dec(inputRec(rt, n, b17))
 	if err != nil || m.MsgType() != typ {

@@ -143,6 +143,7 @@ func TestBuildStopsAtResult(t *testing.T) {
 	}{
 		{1383, solo(), nil, Result{Winner: 1, Frame: 20, Source: SourceSnapshot}},
 		{1390, solo(), nil, Result{Winner: 1, Frame: 20, Source: SourceSnapshot}},
+		{1400, solo(), nil, Result{Winner: 1, Frame: 20, Source: SourceSnapshot}},
 		{1383, ranked, [][][]byte{{fwrtest.Result(0, 1, 101, 0)}}, Result{Winner: 1, Frame: 10, Source: SourceRanked, Rating: testRating}},
 	} {
 		s := buildFile(t, stateReplay(c.v, c.setup, snaps, c.cmds...))
@@ -788,7 +789,7 @@ func TestStateCorpus1390(t *testing.T) {
 		return TeamSeries{}
 	}
 	t.Run("economy", func(t *testing.T) {
-		s := buildFile(t, fixtureFile1390(t, "economy-storage.fwr"))
+		s := buildFile(t, fixtureFileIn(t, 1390, "economy-storage.fwr"))
 		t1, last := team1(t, s), len(s.State.Frames)-1
 		if t1.FloatedMetal[last] != 4820.06 || t1.FloatedEnergy[last] != 41138.85 {
 			t.Errorf("floated %v, %v at the end", t1.FloatedMetal[last], t1.FloatedEnergy[last])
@@ -807,7 +808,7 @@ func TestStateCorpus1390(t *testing.T) {
 		}
 	})
 	t.Run("damage", func(t *testing.T) {
-		s := buildFile(t, fixtureFile1390(t, "damage-weapons.fwr"))
+		s := buildFile(t, fixtureFileIn(t, 1390, "damage-weapons.fwr"))
 		t1, last := team1(t, s), len(s.State.Frames)-1
 		taken := s.State.Sides[1].DamageTaken
 		for i, f := range s.State.Frames {
@@ -842,7 +843,7 @@ func TestStateCorpus1390(t *testing.T) {
 			"fire-mg-mortar.fwr": {0: "machinegun", 4: "watercannon"},
 			"devices.fwr":        {35: "turbine", 38: "battery"},
 		} {
-			s := buildFile(t, fixtureFile1390(t, name))
+			s := buildFile(t, fixtureFileIn(t, 1390, name))
 			for id, n := range want {
 				if s.DeviceTypes[id] != n {
 					t.Errorf("%s: device types %v", name, s.DeviceTypes)

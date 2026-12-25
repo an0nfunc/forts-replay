@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"slices"
@@ -132,54 +133,70 @@ func TestParseSynthetic(t *testing.T) {
 	}
 }
 
-// TestParse1390: a version 1390 snapshot, whose weapons have 4 more bytes
-// before their counts, decodes with ParseVersion(1390), and neither layout
-// decodes as the other.
-func TestParse1390(t *testing.T) {
-	s := synthetic()
-	s.Version = 1390
-	p := s.Payload()
-	end, _ := snapshot.End(p)
-	if got, err := ParseVersion(1390, p, end); err != nil || !reflect.DeepEqual(got, syntheticWant()) {
-		t.Errorf("got  %+v, %v\nwant %+v", got, err, syntheticWant())
-	}
-	if st, err := ParseVersion(1383, p, end); !errors.Is(err, ErrCorrupt) || st != nil {
-		t.Errorf("as 1383: %+v, %v", st, err)
-	}
+// TestParseLater: a snapshot of version 1390, whose weapons have 4 more
+// bytes before their counts, or 1400, whose header tables also start 8 bytes
+// earlier, decodes with its version. Neither decodes as 1383, and a 1383
+// snapshot decodes as neither.
+func TestParseLater(t *testing.T) {
 	old := synthetic().Payload()
 	oldEnd, _ := snapshot.End(old)
-	if st, err := ParseVersion(1390, old, oldEnd); !errors.Is(err, ErrCorrupt) || st != nil {
-		t.Errorf("1383 payload as 1390: %+v, %v", st, err)
+	for _, v := range []uint32{1390, 1400} {
+		s := synthetic()
+		s.Version = v
+		p := s.Payload()
+		end, _ := snapshot.End(p)
+		if got, err := ParseVersion(v, p, end); err != nil || !reflect.DeepEqual(got, syntheticWant()) {
+			t.Errorf("%d: got  %+v, %v\nwant %+v", v, got, err, syntheticWant())
+		}
+		if st, err := ParseVersion(1383, p, end); !errors.Is(err, ErrCorrupt) || st != nil {
+			t.Errorf("%d as 1383: %+v, %v", v, st, err)
+		}
+		if st, err := ParseVersion(v, old, oldEnd); !errors.Is(err, ErrCorrupt) || st != nil {
+			t.Errorf("1383 payload as %d: %+v, %v", v, st, err)
+		}
 	}
-	if !Decodes(1383) || !Decodes(1390) {
-		t.Error("1383 or 1390 not decoded")
+	for _, v := range []uint32{1383, 1390, 1400} {
+		if !Decodes(v) {
+			t.Errorf("%d not decoded", v)
+		}
 	}
-	for _, v := range []uint32{0, 1331, 1382, 1384, 1389, 1391} {
+	for _, v := range []uint32{0, 1331, 1382, 1384, 1389, 1391, 1399, 1401} {
 		if st, err := ParseVersion(v, old, oldEnd); Decodes(v) || !errors.Is(err, ErrVersion) || st != nil {
 			t.Errorf("version %d: decodes %v, %+v, %v", v, Decodes(v), st, err)
 		}
 	}
 }
 
-// TestParseCorpus1390: every snapshot of the v1.39.0 replays decodes as
-// version 1390; as 1383, every one holding a weapon fails.
-func TestParseCorpus1390(t *testing.T) {
-	for _, name := range fixture.V1390 {
-		for frame, p := range snapshotsAt(t, fixture.Path1390(t, "..", name)) {
-			end, ok := snapshot.End(p)
-			if !ok {
-				t.Fatalf("%s frame %d: no Lua section", name, frame)
+// TestParseCorpusLater: every snapshot of the v1.39.0 and v1.40.0 replays
+// decodes as its version, with team 1, the player's, and its storage caps in
+// the team list; as 1383, every one holding a weapon fails.
+func TestParseCorpusLater(t *testing.T) {
+	for _, v := range fixture.Later {
+		for _, name := range fixture.Repeats {
+			for frame, p := range snapshotsAt(t, fixture.PathIn(t, "..", v, name)) {
+				checkSnapshot(t, v, p, fmt.Sprintf("%d %s frame %d", v, name, frame))
 			}
-			st, err := ParseVersion(1390, p, end)
-			if err != nil {
-				t.Errorf("%s frame %d: %v", name, frame, err)
-				continue
-			}
-			if slices.ContainsFunc(st.Devices, func(d Device) bool { return d.Weapon }) {
-				if _, err := Parse(p, end); err == nil {
-					t.Errorf("%s frame %d: decodes as 1383", name, frame)
-				}
-			}
+		}
+	}
+}
+
+func checkSnapshot(t *testing.T, v uint32, p []byte, at string) {
+	t.Helper()
+	end, ok := snapshot.End(p)
+	if !ok {
+		t.Fatalf("%s: no Lua section", at)
+	}
+	st, err := ParseVersion(v, p, end)
+	if err != nil {
+		t.Errorf("%s: %v", at, err)
+		return
+	}
+	if !slices.ContainsFunc(st.Teams, func(tm Team) bool { return tm.ID == 1 && tm.MaxMetal >= 600 && tm.MaxEnergy >= 3000 }) {
+		t.Errorf("%s: teams %+v", at, st.Teams)
+	}
+	if slices.ContainsFunc(st.Devices, func(d Device) bool { return d.Weapon }) {
+		if _, err := Parse(p, end); err == nil {
+			t.Errorf("%s: decodes as 1383", at)
 		}
 	}
 }

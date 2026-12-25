@@ -3,6 +3,7 @@
 package msg
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/an0nfunc/forts-replay/internal/fixture"
@@ -56,8 +57,8 @@ func TestDefaultRegistryIsFresh(t *testing.T) {
 	}
 }
 
-// TestRecordType pins the record types of version 1390 and checks that
-// other versions keep those of 1383.
+// TestRecordType pins the record types from version 1390 on and checks that
+// earlier versions keep those of 1383.
 func TestRecordType(t *testing.T) {
 	want := map[byte]byte{
 		TypeHover: 0x95, 0x93: 0x96, TypeAim: 0x97, TypePointer: 0x98, TypeAPM: 0x9a, 0x9a: 0x9d,
@@ -68,17 +69,19 @@ func TestRecordType(t *testing.T) {
 		TypeFireAt: 0xdf, TypeAmmo: 0xe0, TypeRepairArea: 0xe4, TypeSnapshot: 0xe5, TypeScreenshot: 0xe6,
 		TypeScriptCall: 0xea, TypeResult: 0xbf,
 	}
-	for typ, w := range want {
-		if rt, ok := RecordType(typ, 1390); !ok || rt != w {
-			t.Errorf("%#02x: %#02x, %v; want %#02x", typ, rt, ok, w)
+	for _, v := range []uint32{1390, 1391, 1400, 1410} {
+		for typ, w := range want {
+			if rt, ok := RecordType(typ, v); !ok || rt != w {
+				t.Errorf("version %d: %#02x: %#02x, %v; want %#02x", v, typ, rt, ok, w)
+			}
+		}
+		for _, typ := range []byte{0, 0x8d, 0x91, 0xb8, 0xba, 0xe7, 0xff} {
+			if rt, ok := RecordType(typ, v); ok {
+				t.Errorf("version %d: %#02x: %#02x", v, typ, rt)
+			}
 		}
 	}
-	for _, typ := range []byte{0, 0x8d, 0x91, 0xb8, 0xba, 0xe7, 0xff} {
-		if rt, ok := RecordType(typ, 1390); ok {
-			t.Errorf("%#02x: %#02x in version 1390", typ, rt)
-		}
-	}
-	for _, v := range []uint32{0, 1331, 1383, 1389, 1391} {
+	for _, v := range []uint32{0, 1331, 1383, 1389} {
 		for i := range 256 {
 			if rt, ok := RecordType(byte(i), v); !ok || rt != byte(i) {
 				t.Errorf("version %d: %#02x is %#02x, %v", v, i, rt, ok)
@@ -87,65 +90,77 @@ func TestRecordType(t *testing.T) {
 	}
 }
 
-// TestRegistry1390: the 1383 types that version 1390 moved or left
-// unplaced have no decoder there.
-func TestRegistry1390(t *testing.T) {
+// TestRegistryMoved: the 1383 types that version 1390 moved or left
+// unplaced have no decoder from there on.
+func TestRegistryMoved(t *testing.T) {
 	r := DefaultRegistry()
-	for _, typ := range []byte{TypeTick, TypeSync, TypeResult, TypeSnapshot, 0xe2} {
-		if r.Lookup(typ, 1390) != nil {
-			t.Errorf("%#02x: decoder in version 1390", typ)
+	for _, v := range []uint32{1390, 1400} {
+		for _, typ := range []byte{TypeTick, TypeSync, TypeResult, TypeSnapshot, 0xe2} {
+			if r.Lookup(typ, v) != nil {
+				t.Errorf("%#02x: decoder in version %d", typ, v)
+			}
 		}
 	}
 }
 
-// TestFixtures1390: every v1.39.0 replay decodes without an invalid record,
-// with a snapshot per block, a sync every 2 frames up to the header's frame
-// count, and raw records only of the types not decoded in 1383 either.
-func TestFixtures1390(t *testing.T) {
-	for _, name := range fixture.V1390 {
-		hdr, blocks := fixture.Read1390(t, "..", name)
-		raw := map[byte]int{}
-		var syncs []uint32
-		snaps := 0
-		var d *Decoder
-		for i, b := range blocks {
-			if d == nil {
-				d = NewDecoder(stream.New(b), DefaultRegistry(), hdr.Version, Options{})
-			} else {
-				d.Reset(stream.New(b))
-			}
-			for d.Next() {
-				switch m := d.Message().(type) {
-				case *Invalid:
-					t.Errorf("%s block %d: %v", name, i, m.Err)
-				case *Raw:
-					raw[m.Type]++
-				case *Sync:
-					syncs = append(syncs, m.Frame)
-				case *Snapshot:
-					snaps++
-				}
-			}
-			if err := d.Err(); err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
+// TestFixturesMoved: every v1.39.0 and v1.40.0 replay decodes without an
+// invalid record, with a snapshot per block, a sync every 2 frames up to the
+// header's frame count, and raw records only of the types not decoded in
+// 1383 either.
+func TestFixturesMoved(t *testing.T) {
+	for _, v := range fixture.Later {
+		for _, name := range fixture.Repeats {
+			checkFixture(t, v, name)
 		}
-		if snaps != len(blocks) {
-			t.Errorf("%s: %d snapshots in %d blocks", name, snaps, len(blocks))
+	}
+}
+
+// checkFixture decodes one replay for TestFixturesMoved.
+func checkFixture(t *testing.T, v uint32, name string) {
+	t.Helper()
+	hdr, blocks := fixture.ReadIn(t, "..", v, name)
+	name = fmt.Sprintf("%d %s", v, name)
+	raw := map[byte]int{}
+	var syncs []uint32
+	snaps := 0
+	var d *Decoder
+	for i, b := range blocks {
+		if d == nil {
+			d = NewDecoder(stream.New(b), DefaultRegistry(), hdr.Version, Options{})
+		} else {
+			d.Reset(stream.New(b))
 		}
-		delete(raw, 0x96) // the 1383 0x93
-		delete(raw, 0xcc) // the 1383 0xc8
-		if len(raw) > 0 {
-			t.Errorf("%s: raw records %v", name, raw)
-		}
-		for i, f := range syncs {
-			if f != uint32(2*i+2) {
-				t.Errorf("%s: sync %d is frame %d", name, i, f)
-				break
+		for d.Next() {
+			switch m := d.Message().(type) {
+			case *Invalid:
+				t.Errorf("%s block %d: %v", name, i, m.Err)
+			case *Raw:
+				raw[m.Type]++
+			case *Sync:
+				syncs = append(syncs, m.Frame)
+			case *Snapshot:
+				snaps++
 			}
 		}
-		if len(syncs) == 0 || syncs[len(syncs)-1] != hdr.Frames {
-			t.Errorf("%s: %d syncs for %d frames", name, len(syncs), hdr.Frames)
+		if err := d.Err(); err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
+	}
+	if snaps != len(blocks) {
+		t.Errorf("%s: %d snapshots in %d blocks", name, snaps, len(blocks))
+	}
+	delete(raw, 0x96) // the 1383 0x93
+	delete(raw, 0xcc) // the 1383 0xc8
+	if len(raw) > 0 {
+		t.Errorf("%s: raw records %v", name, raw)
+	}
+	for i, f := range syncs {
+		if f != uint32(2*i+2) {
+			t.Errorf("%s: sync %d is frame %d", name, i, f)
+			break
+		}
+	}
+	if len(syncs) == 0 || syncs[len(syncs)-1] != hdr.Frames {
+		t.Errorf("%s: %d syncs for %d frames", name, len(syncs), hdr.Frames)
 	}
 }

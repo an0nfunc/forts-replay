@@ -18,7 +18,7 @@ const (
 
 // Input holds the field every input record shares.
 type Input struct {
-	Player uint32 `json:"player"` // u32@20: the sender's player ID from the header's player table; 0 in records the game writes
+	Player uint32 `json:"player"` // u32@20 in version 1383: the sender's player ID from the header's player table; 0 in records the game writes
 }
 
 // Sender returns the record's player field.
@@ -76,17 +76,19 @@ type Aim struct {
 // MsgType returns TypeAim.
 func (*Aim) MsgType() byte { return TypeAim }
 
-// body reads the fields of a record whose length is checked. It keeps the
-// first error.
+// body reads the fields of a record whose length is checked, at their
+// offsets in version 1383: the record holds each cut bytes earlier. It keeps
+// the first error.
 type body struct {
 	p   []byte
+	cut int
 	err error
 }
 
-func (b *body) u8(off int) uint8   { return b.p[off] }
-func (b *body) u16(off int) uint16 { return binary.LittleEndian.Uint16(b.p[off:]) }
-func (b *body) u32(off int) uint32 { return binary.LittleEndian.Uint32(b.p[off:]) }
-func (b *body) u64(off int) uint64 { return binary.LittleEndian.Uint64(b.p[off:]) }
+func (b *body) u8(off int) uint8   { return b.p[off-b.cut] }
+func (b *body) u16(off int) uint16 { return binary.LittleEndian.Uint16(b.p[off-b.cut:]) }
+func (b *body) u32(off int) uint32 { return binary.LittleEndian.Uint32(b.p[off-b.cut:]) }
+func (b *body) u64(off int) uint64 { return binary.LittleEndian.Uint64(b.p[off-b.cut:]) }
 
 func (b *body) i32(off int) int32 {
 	return int32(b.u32(off)) //nolint:gosec // G115: the field is a two's-complement i32
@@ -96,7 +98,7 @@ func (b *body) i32(off int) int32 {
 func (b *body) f32(off int) float32 {
 	v := math.Float32frombits(b.u32(off))
 	if f := float64(v); (math.IsNaN(f) || math.IsInf(f, 0)) && b.err == nil {
-		b.err = fmt.Errorf("f32 at offset %d is %v", off, v)
+		b.err = fmt.Errorf("f32 at offset %d is %v", off-b.cut, v)
 	}
 	return v
 }
@@ -105,26 +107,26 @@ func (b *body) f32(off int) float32 {
 func (b *body) flag(off int) bool {
 	v := b.u8(off)
 	if v > 1 && b.err == nil {
-		b.err = fmt.Errorf("byte %d is %d, want 0 or 1", off, v)
+		b.err = fmt.Errorf("byte %d is %d, want 0 or 1", off-b.cut, v)
 	}
 	return v == 1
 }
 
-// inputDecoder returns the decoder for an input record of n bytes whose
-// byte 17 repeats its type. read builds the message from the record's
-// fields.
-func inputDecoder(n int, read func(in Input, b *body) Message) DecodeFunc {
+// inputDecoder returns the decoder for an input record of n bytes in version
+// 1383 whose byte 17 repeats its type. read builds the message from the
+// record's fields.
+func inputDecoder(n int, read func(in Input, b *body) Message) decodeCutFunc {
 	return inputDecoderAlt(n, 0, read)
 }
 
 // inputDecoderAlt is inputDecoder that also accepts the type minus dec at
 // offset 17.
-func inputDecoderAlt(n int, dec byte, read func(in Input, b *body) Message) DecodeFunc {
-	return func(p []byte) (Message, error) {
-		if err := checkStep(p, n, dec); err != nil {
+func inputDecoderAlt(n int, dec byte, read func(in Input, b *body) Message) decodeCutFunc {
+	return func(p []byte, cut int) (Message, error) {
+		if err := checkStep(p, n, cut, dec); err != nil {
 			return nil, err
 		}
-		b := &body{p: p}
+		b := &body{p: p, cut: cut}
 		m := read(Input{Player: b.u32(20)}, b)
 		if b.err != nil {
 			return nil, b.err

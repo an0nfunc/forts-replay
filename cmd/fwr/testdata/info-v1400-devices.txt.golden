@@ -1,0 +1,30 @@
+version    1400
+frames     1322 (52.88 s)
+ranked     no
+options    "repair_station" "unlimited-energy" "unlimited-metal" "weapon_pack" "dlc1_portal_skirmish" "dlc1_weapons_skirmish" "dlc3" "fast-build" "unlock-all-weapons"
+map        "maps/Abyss/Abyss.fwe"
+player     1: slot 0, team 1, side 1, "random🐧", recorder
+result     not recorded
+blocks     11
+records    1462
+types      0x95=45 0x96=2 0x98=62 0x9a=14 0xc2=661 0xc4=661 0xd6=5 0xe5=11 0xea=1
+syncs      661, last at frame 1322
+commands   player 1: place=5
+build      player 1 at 15.68 s: place type 35
+build      player 1 at 22.72 s: place type 37
+build      player 1 at 29.68 s: place type 38
+build      player 1 at 36.72 s: place type 40
+build      player 1 at 43.68 s: place type 41
+economy    team 1: floated metal 0.0, energy 0.0; peak storage metal 999999995904.0, energy 999999995904.0
+economy    team 2: floated metal 0.0, energy 0.0; peak storage metal 999999995904.0, energy 999999995904.0
+losses     team 1: weapons 0, other devices 0, struts 0
+losses     team 2: weapons 0, other devices 0, struts 0
+reactor    team 1: health 100.0
+reactor    team 2: health 100.0
+damage     team 1: dealt 0.0
+damage     team 2: dealt 0.0
+builds     team 1: 4
+builds     team 2: 0
+taken      side 1: 0.0
+taken      side 2: 0.0
+damage     player 1: 0.0, mean APM 10.9

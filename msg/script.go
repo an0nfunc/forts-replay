@@ -22,9 +22,10 @@ type ScriptCall struct {
 // MsgType returns TypeScriptCall.
 func (*ScriptCall) MsgType() byte { return TypeScriptCall }
 
-// cstr reads the NUL-terminated text in p[lo:hi], which must hold a
+// cstr reads the NUL-terminated text at offsets lo to hi, which must hold a
 // NUL and only printable ASCII before it. Bytes after the NUL are ignored.
 func (b *body) cstr(lo, hi int) string {
+	lo, hi = lo-b.cut, hi-b.cut
 	text, _, ok := bytes.Cut(b.p[lo:hi], []byte{0})
 	if !ok {
 		if b.err == nil {
@@ -45,7 +46,11 @@ func (b *body) cstr(lo, hi int) string {
 
 // registerScripts adds the script call decoder for version v.
 func registerScripts(r *Registry, v uint32) {
-	register(r, v, TypeScriptCall, inputDecoder(344, func(in Input, b *body) Message {
+	n := 344
+	if v >= 1400 {
+		n += 64 // one more text field, not decoded
+	}
+	register(r, v, TypeScriptCall, inputDecoder(n, func(in Input, b *body) Message {
 		return &ScriptCall{Input: in, Name: b.cstr(24, 152), Args: b.cstr(152, 344)}
 	}))
 }

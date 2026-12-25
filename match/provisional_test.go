@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,8 +23,8 @@ import (
 )
 
 const (
-	passed1400 = "provisional: header version 1400 is not known to this parser; decoded with the 1390 layout"
-	failed1400 = "provisional: header version 1400 did not decode with the 1390 layout: "
+	passed1410 = "provisional: header version 1410 is not known to this parser; decoded with the 1400 layout"
+	failed1410 = "provisional: header version 1410 did not decode with the 1400 layout: "
 )
 
 func TestLayout(t *testing.T) {
@@ -33,7 +34,9 @@ func TestLayout(t *testing.T) {
 	}{
 		{1383, 1383, false, true},
 		{1390, 1390, false, true},
-		{1400, 1390, true, true},
+		{1395, 1390, true, true},
+		{1400, 1400, false, true},
+		{1410, 1400, true, true},
 		{1386, 1383, true, true},
 		{1331, 0, false, false},
 		{0, 0, false, false},
@@ -110,13 +113,13 @@ func decodeAt(t *testing.T, data []byte, v uint32) *builder {
 	return bs[0]
 }
 
-// TestLayoutChecks: every replay at 1383 and 1390 passes the checks of a
+// TestLayoutChecks: every replay at a known version passes the checks of a
 // provisional decode at its own version.
 func TestLayoutChecks(t *testing.T) {
 	n := 0
 	eachReplay(t, func(rel string, data []byte) {
 		v := version(data)
-		if v != 1383 && v != 1390 {
+		if _, provisional, ok := Layout(v); provisional || !ok {
 			return
 		}
 		n++
@@ -127,16 +130,18 @@ func TestLayoutChecks(t *testing.T) {
 	t.Logf("%d replays", n)
 }
 
-// TestProvisional1390: a 1390 replay relabelled as 1400 decodes with the
-// 1390 layout, and its summary is the 1390 one but for format_version and
-// the warning. Observe sees the 1390 syncs.
-func TestProvisional1390(t *testing.T) {
+// TestProvisionalLater: a 1390 or 1400 replay relabelled as a later unknown
+// version decodes with its own layout, and its summary is the original one
+// but for format_version and the warning. Observe sees the same syncs.
+func TestProvisionalLater(t *testing.T) {
 	n := 0
 	eachReplay(t, func(rel string, data []byte) {
-		if version(data) != 1390 {
+		v := version(data)
+		if v != 1390 && v != 1400 {
 			return
 		}
 		n++
+		unknown := v + 5
 		var observed [2]int
 		build := func(i int, data []byte) *Summary {
 			s, err := Build(t.Context(), bytes.NewReader(data), Options{Observe: func(_ stream.Record, _ int64, m msg.Message) {
@@ -150,19 +155,19 @@ func TestProvisional1390(t *testing.T) {
 			return s
 		}
 		want := build(0, data)
-		want.FormatVersion = 1400
-		want.Warnings = append(want.Warnings, passed1400)
-		if got := build(1, relabel(data, 1400)); !reflect.DeepEqual(got, want) {
+		want.FormatVersion = unknown
+		want.Warnings = append(want.Warnings, fmt.Sprintf("provisional: header version %d is not known to this parser; decoded with the %d layout", unknown, v))
+		if got := build(1, relabel(data, unknown)); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: warnings %q, %d players; want warnings %q, %d players", rel, got.Warnings, len(got.Players), want.Warnings, len(want.Players))
 		}
 		if observed[0] != observed[1] {
-			t.Errorf("%s: Observe saw %d syncs, %d at 1390", rel, observed[1], observed[0])
+			t.Errorf("%s: Observe saw %d syncs, %d at %d", rel, observed[1], observed[0], v)
 		}
 	})
 	t.Logf("%d replays", n)
 }
 
-// TestProvisional1383: a 1383 replay relabelled as 1400 fails a check, and
+// TestProvisional1383: a 1383 replay relabelled as 1410 fails a check, and
 // its summary is the one an unknown version gets, with no players and no
 // map, plus the warning.
 func TestProvisional1383(t *testing.T) {
@@ -172,15 +177,15 @@ func TestProvisional1383(t *testing.T) {
 			return
 		}
 		n++
-		data = relabel(data, 1400)
+		data = relabel(data, 1410)
 		got := buildFile(t, data)
-		want := decodeAt(t, data, 1400).sum
+		want := decodeAt(t, data, 1410).sum
 		if len(got.Warnings) > 0 {
 			want.Warnings = append(want.Warnings, got.Warnings[len(got.Warnings)-1])
 		}
 		if !reflect.DeepEqual(got, want) || got.Players != nil || got.Map != "" ||
-			!slices.Contains(got.Warnings, "header fields not decoded for version 1400") ||
-			!strings.HasPrefix(got.Warnings[len(got.Warnings)-1], failed1400) {
+			!slices.Contains(got.Warnings, "header fields not decoded for version 1410") ||
+			!strings.HasPrefix(got.Warnings[len(got.Warnings)-1], failed1410) {
 			t.Errorf("%s: %d players, map %q, warnings %q", rel, len(got.Players), got.Map, got.Warnings)
 		}
 	})
@@ -189,32 +194,32 @@ func TestProvisional1383(t *testing.T) {
 
 // A provisional decode keeps the ranked result but not its rating.
 func TestProvisionalRating(t *testing.T) {
-	data := gameIn(1390, duel(true), [][]byte{fwrtest.Result(0, 1, 101, testSteamID), won(1)})
+	data := gameIn(1400, duel(true), [][]byte{fwrtest.Result(0, 1, 101, testSteamID), won(1)})
 	if s := buildFile(t, data); s.Result == nil || s.Result.Rating == nil {
-		t.Fatalf("1390: result %+v", s.Result)
+		t.Fatalf("1400: result %+v", s.Result)
 	}
-	s := buildFile(t, relabel(data, 1400))
-	if s.Result == nil || s.Result.Source != SourceRanked || s.Result.Rating != nil || !slices.Contains(s.Warnings, passed1400) {
-		t.Fatalf("1400: result %+v, warnings %q", s.Result, s.Warnings)
+	s := buildFile(t, relabel(data, 1410))
+	if s.Result == nil || s.Result.Source != SourceRanked || s.Result.Rating != nil || !slices.Contains(s.Warnings, passed1410) {
+		t.Fatalf("1410: result %+v, warnings %q", s.Result, s.Warnings)
 	}
 }
 
-// at1400 returns a replay of header version 1400 with frames frames, the
-// header of setup s in the 1390 layout, and one block of recs.
-func at1400(s fwrtest.Setup, frames uint32, recs ...[]byte) []byte {
+// at1410 returns a replay of header version 1410 with frames frames, the
+// header of setup s in the 1400 layout, and one block of recs.
+func at1410(s fwrtest.Setup, frames uint32, recs ...[]byte) []byte {
 	s.Date = "20261023_195552"
 	var b [][]byte
 	for i, p := range recs {
 		b = append(b, fwrtest.Record(p, i == 0))
 	}
-	return fwrtest.File(fwrtest.Header{Version: 1400, Frames: frames, Extra: s.Extra1390()}, bytes.Join(b, nil))
+	return fwrtest.File(fwrtest.Header{Version: 1410, Frames: frames, Extra: s.Extra1400()}, bytes.Join(b, nil))
 }
 
-// steps returns a tick and a sync in version 1390 for each frame.
+// steps returns a tick and a sync in version 1400 for each frame.
 func steps(frames ...uint32) [][]byte {
 	var recs [][]byte
 	for _, f := range frames {
-		recs = append(recs, fwrtest.In1390(fwrtest.Tick(f+2)), fwrtest.In1390(fwrtest.Sync(f)))
+		recs = append(recs, fwrtest.In1400(fwrtest.Tick(f+2)), fwrtest.In1400(fwrtest.Sync(f)))
 	}
 	return recs
 }
@@ -236,37 +241,37 @@ func TestProvisionalChecks(t *testing.T) {
 		data   []byte
 		failed string
 	}{
-		{"zero SteamIDs", at1400(noSteamIDs, 4, valid...), "player 1 has no SteamID"},
-		{"commander", at1400(badCommander, 4, valid...), "commander names do not decode"},
-		{"renumbered", at1400(duel(false), 4, fwrtest.Tick(4), fwrtest.Sync(2), fwrtest.Tick(6), fwrtest.Sync(4)), "no sync decoded"},
-		{"first sync", at1400(duel(false), 4, steps(4)...), "first sync is frame 4"},
-		{"tick target", at1400(duel(false), 2, fwrtest.In1390(fwrtest.Tick(5)), fwrtest.In1390(fwrtest.Sync(2))), "tick to frame 5 before the sync of frame 2"},
-		{"ticks", at1400(duel(false), 2, fwrtest.In1390(fwrtest.Tick(4)), fwrtest.In1390(fwrtest.Tick(6)), fwrtest.In1390(fwrtest.Sync(2))), "ticks to frames 4 and 6 before one sync"},
-		{"last sync", at1400(duel(false), 8, valid...), "header has 8 frames, last sync is frame 4"},
-		{"slot 16", at1400(duel(false), 4, append(steps(2), fwrtest.In1390(fwrtest.Tick(6)), fwrtest.In1390(slot16))...), "sync of frame 4 has slot 16 set"},
-		{"wrong length", at1400(duel(false), 4, append(valid, fwrtest.In1390(append(fwrtest.Ability(2), 0)))...), "records decoded as invalid: 1"},
+		{"zero SteamIDs", at1410(noSteamIDs, 4, valid...), "player 1 has no SteamID"},
+		{"commander", at1410(badCommander, 4, valid...), "commander names do not decode"},
+		{"renumbered", at1410(duel(false), 4, fwrtest.Tick(4), fwrtest.Sync(2), fwrtest.Tick(6), fwrtest.Sync(4)), "no sync decoded"},
+		{"first sync", at1410(duel(false), 4, steps(4)...), "first sync is frame 4"},
+		{"tick target", at1410(duel(false), 2, fwrtest.In1400(fwrtest.Tick(5)), fwrtest.In1400(fwrtest.Sync(2))), "tick to frame 5 before the sync of frame 2"},
+		{"ticks", at1410(duel(false), 2, fwrtest.In1400(fwrtest.Tick(4)), fwrtest.In1400(fwrtest.Tick(6)), fwrtest.In1400(fwrtest.Sync(2))), "ticks to frames 4 and 6 before one sync"},
+		{"last sync", at1410(duel(false), 8, valid...), "header has 8 frames, last sync is frame 4"},
+		{"slot 16", at1410(duel(false), 4, append(steps(2), fwrtest.In1400(fwrtest.Tick(6)), fwrtest.In1400(slot16))...), "sync of frame 4 has slot 16 set"},
+		{"wrong length", at1410(duel(false), 4, append(valid, fwrtest.In1400(append(fwrtest.Ability(2), 0)))...), "records decoded as invalid: 1"},
 	}
 	for _, c := range cases {
 		got := buildFile(t, c.data)
-		want := decodeAt(t, c.data, 1400).sum
-		want.Warnings = append(want.Warnings, failed1400+c.failed)
+		want := decodeAt(t, c.data, 1410).sum
+		want.Warnings = append(want.Warnings, failed1410+c.failed)
 		if !reflect.DeepEqual(got, want) || got.Players != nil || got.Map != "" {
 			t.Errorf("%s: %d players, map %q, warnings %q", c.name, len(got.Players), got.Map, got.Warnings)
 		}
 	}
 
-	// The same records under version 1390 give the summary a provisional
+	// The same records under version 1400 give the summary a provisional
 	// decode keeps.
-	data := at1400(duel(false), 4, valid...)
-	want := buildFile(t, relabel(data, 1390))
-	want.FormatVersion = 1400
-	want.Warnings = append(want.Warnings, passed1400)
+	data := at1410(duel(false), 4, valid...)
+	want := buildFile(t, relabel(data, 1400))
+	want.FormatVersion = 1410
+	want.Warnings = append(want.Warnings, passed1410)
 	if got := buildFile(t, data); !reflect.DeepEqual(got, want) || len(got.Players) != 2 {
 		t.Errorf("valid: got  %+v\nwant %+v", got, want)
 	}
 	// Decoding that stops early needs no last sync at the frame count.
-	truncated := append(at1400(duel(false), 8, valid...), fwrtest.Block(fwrtest.Record(fwrtest.In1390(fwrtest.Tick(8)), true))[:20]...)
-	if s := buildFile(t, truncated); !s.Truncated || len(s.Players) != 2 || !slices.Contains(s.Warnings, passed1400) {
+	truncated := append(at1410(duel(false), 8, valid...), fwrtest.Block(fwrtest.Record(fwrtest.In1400(fwrtest.Tick(8)), true))[:20]...)
+	if s := buildFile(t, truncated); !s.Truncated || len(s.Players) != 2 || !slices.Contains(s.Warnings, passed1410) {
 		t.Errorf("truncated: truncated %v, %d players, warnings %q", s.Truncated, len(s.Players), s.Warnings)
 	}
 }

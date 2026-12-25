@@ -46,14 +46,15 @@ type Screenshot struct {
 // MsgType returns TypeScreenshot.
 func (*Screenshot) MsgType() byte { return TypeScreenshot }
 
-func decodeScreenshot(p []byte) (Message, error) {
-	if len(p) < screenshotHead {
-		return nil, fmt.Errorf("length %d, want at least %d", len(p), screenshotHead)
+func decodeScreenshot(p []byte, cut int) (Message, error) {
+	head := screenshotHead - cut
+	if len(p) < head {
+		return nil, fmt.Errorf("length %d, want at least %d", len(p), head)
 	}
-	if p[17] != p[0] {
-		return nil, fmt.Errorf("byte 17 is %#02x, want %#02x", p[17], p[0])
+	if t := p[17-cut]; t != p[0] {
+		return nil, fmt.Errorf("byte %d is %#02x, want %#02x", 17-cut, t, p[0])
 	}
-	b := &body{p: p}
+	b := &body{p: p, cut: cut}
 	s := &Screenshot{
 		Player: b.u32(20), Width: b.u32(24), Height: b.u32(28),
 		Depth: b.u32(32), Format: b.u32(36), Frame: b.u32(40), Flag: b.flag(44),
@@ -68,7 +69,7 @@ func decodeScreenshot(p []byte) (Message, error) {
 	if s.Width > maxScreenshotSide || s.Height > maxScreenshotSide {
 		return nil, fmt.Errorf("%d × %d pixels", s.Width, s.Height)
 	}
-	pixels := len(p) - screenshotHead
+	pixels := len(p) - head
 	if int64(s.Width)*int64(s.Height)*int64(s.Depth) != int64(pixels) {
 		return nil, fmt.Errorf("%d bytes of pixels for %d × %d × %d", pixels, s.Width, s.Height, s.Depth)
 	}
@@ -80,7 +81,7 @@ func registerGame(r *Registry, v uint32) {
 	register(r, v, TypeResult, inputDecoder(85, func(in Input, b *body) Message {
 		id := b.u64(32)
 		if b.u64(40) != id && b.err == nil {
-			b.err = errors.New("the SteamIDs at offsets 32 and 40 differ")
+			b.err = errors.New("the two SteamIDs differ")
 		}
 		return &Result{Input: in, Winner: b.u32(24), Team: b.i32(28), SteamID: id, Rating: b.u32(64)}
 	}))

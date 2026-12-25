@@ -18,18 +18,22 @@ func FuzzParse(f *testing.F) {
 	for _, name := range fixture.Names {
 		f.Add(fixtureRaw(f, name))
 	}
-	for _, name := range fixture.V1390[:2] {
-		hdr, _ := fixture.Read1390(f, "..", name)
-		f.Add(hdr.Raw)
+	for _, v := range fixture.Later {
+		for _, name := range fixture.Repeats[:2] {
+			hdr, _ := fixture.ReadIn(f, "..", v, name)
+			f.Add(hdr.Raw)
+		}
 	}
 	f.Add(setupRaw(lobby(false)))
 	f.Add(setupRaw(lobby(true)))
 	ranked := lobby(true)
 	ranked.Date = "20261023_195552"
-	f.Add(setupRaw1390(ranked))
+	f.Add(setupRawIn(1390, ranked))
+	f.Add(setupRawIn(1400, ranked))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		checkParse(t, 1383, raw)
 		checkParse(t, 1390, raw)
+		checkParse(t, 1400, raw)
 	})
 }
 
@@ -53,7 +57,7 @@ func checkParse(t *testing.T, v uint32, raw []byte) {
 	if h.Ranked {
 		rest += rankedLen
 	}
-	if v == 1390 {
+	if v >= 1390 {
 		if len(h.Date) != dateLen {
 			t.Fatalf("date %q", h.Date)
 		}

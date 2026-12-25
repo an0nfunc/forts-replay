@@ -24,7 +24,7 @@ const (
 	rankedOffset  = 0x33a
 	rankedLen     = 0x80 // bytes a ranked header has after the ranked flag
 	optionsOffset = 0x570
-	dateOffset    = 25   // version 1390
+	dateOffset    = 25   // from version 1390
 	dateLen       = 15   // YYYYMMDD_HHMMSS
 	dateShift     = 0x16 // bytes the date and 3 more add before the ranked flag
 	maxOptions    = 64
@@ -43,7 +43,7 @@ const (
 // Header holds the decoded fields. Apart from the date, the ranked flag and
 // the commanders, the bytes before the options are not decoded yet.
 type Header struct {
-	Date         string   // version 1390: the recording's date and time, YYYYMMDD_HHMMSS, as in the default file name
+	Date         string   // from version 1390: the recording's date and time, YYYYMMDD_HHMMSS, as in the default file name
 	Ranked       bool     // a ranked match: 128 more bytes before the options
 	Commanders   []string // side 1's and side 2's save-names, "" for none; nil when they do not decode
 	Options      []string // game options, e.g. "repair_station", "dlc3"
@@ -73,18 +73,19 @@ type AI struct {
 	Value  uint32 // non-zero for a fort the AI plays; meaning unknown
 }
 
-// Parse decodes raw, the whole header including its fixed fields, for
-// header version 1383 or 1390. Version 1390 adds the date at offset 25, and
-// every fixed offset from the ranked flag on moves by 0x16. When only the
-// fields after MapSPR are corrupt, it returns the header up to MapSPR,
-// without the later fields, together with the error.
+// Parse decodes raw, the whole header including its fixed fields, for header
+// version 1383, 1390 or 1400. Version 1390 adds the date at offset 25, and
+// every fixed offset from the ranked flag on moves by 0x16; 1400 adds 8 bytes
+// before the player table. When only the fields after MapSPR are corrupt, it
+// returns the header up to MapSPR, without the later fields, together with
+// the error.
 func Parse(version uint32, raw []byte) (*Header, error) {
 	var h Header
 	r := &reader{b: raw}
 	shift := 0
 	switch version {
 	case 1383:
-	case 1390:
+	case 1390, 1400:
 		r.off = dateOffset
 		if h.Date = r.str(); r.err == nil && len(h.Date) != dateLen {
 			r.failf("date of %d bytes at offset %#x", len(h.Date), dateOffset)
@@ -119,18 +120,21 @@ func Parse(version uint32, raw []byte) (*Header, error) {
 	h.Commanders = commanders(raw, shift)
 	h.Rest = r.off
 	full := h
-	if err := r.tail(&full); err != nil {
+	if err := r.tail(version, &full); err != nil {
 		return &h, err
 	}
 	return &full, nil
 }
 
 // tail reads the fields after MapSPR, which run to the end of the header.
-func (r *reader) tail(h *Header) error {
+func (r *reader) tail(version uint32, h *Header) error {
 	r.skip(11) // u32 0, u32 candidate DLC mask, 3 flag bytes
 	r.u32()    // candidate AI difficulty
 	h.Recorder = r.u32()
 	h.RecorderTeam = r.i32()
+	if version >= 1400 {
+		r.skip(8) // not decoded, 0 in single-player games
+	}
 	start := r.off
 	n := r.u32()
 	if n > maxPlayers {

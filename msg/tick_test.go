@@ -5,6 +5,7 @@ package msg
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"testing"
 
 	"github.com/an0nfunc/forts-replay/internal/fwrtest"
@@ -41,21 +42,29 @@ func TestTickSync(t *testing.T) {
 	}
 }
 
-// TestTickSync1390: ticks and syncs are 0xc2 and 0xc4 in version 1390.
-func TestTickSync1390(t *testing.T) {
-	data := bytes.Join([][]byte{fwrtest.Record(fixed(0xc2, 28, 40), false), fwrtest.Record(fixed(0xc4, 164, 38), false)}, nil)
-	d := NewDecoder(stream.New(data), DefaultRegistry(), 1390, Options{Strict: true})
-	if !d.Next() {
-		t.Fatal(d.Err())
-	}
-	if tk, ok := d.Message().(*Tick); !ok || tk.Target != 40 || tk.MsgType() != TypeTick {
-		t.Errorf("tick %#v", d.Message())
-	}
-	if !d.Next() {
-		t.Fatal(d.Err())
-	}
-	if s, ok := d.Message().(*Sync); !ok || s.Frame != 38 || s.MsgType() != TypeSync || d.Frame() != 38 {
-		t.Errorf("sync %#v at frame %d", d.Message(), d.Frame())
+// TestTickSyncMoved: ticks and syncs are 0xc2 and 0xc4 from version 1390
+// on, 8 bytes shorter from 1400 on.
+func TestTickSyncMoved(t *testing.T) {
+	tick, sync := fixed(0xc2, 28, 40), fixed(0xc4, 164, 38)
+	binary.LittleEndian.PutUint64(sync[156:], 16)
+	for v, cut := range map[uint32]int{1390: 0, 1400: 8} {
+		data := bytes.Join([][]byte{
+			fwrtest.Record(slices.Delete(slices.Clone(tick), 1, 1+cut), false),
+			fwrtest.Record(slices.Delete(slices.Clone(sync), 1, 1+cut), false),
+		}, nil)
+		d := NewDecoder(stream.New(data), DefaultRegistry(), v, Options{Strict: true})
+		if !d.Next() {
+			t.Fatal(d.Err())
+		}
+		if tk, ok := d.Message().(*Tick); !ok || tk.Target != 40 || tk.MsgType() != TypeTick {
+			t.Errorf("version %d: tick %#v", v, d.Message())
+		}
+		if !d.Next() {
+			t.Fatal(d.Err())
+		}
+		if s, ok := d.Message().(*Sync); !ok || s.Frame != 38 || s.Values[16] != 16 || s.MsgType() != TypeSync || d.Frame() != 38 {
+			t.Errorf("version %d: sync %#v at frame %d", v, d.Message(), d.Frame())
+		}
 	}
 }
 

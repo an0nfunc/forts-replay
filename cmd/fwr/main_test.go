@@ -35,10 +35,11 @@ func fixturePath(tb testing.TB, name string) string {
 	return fixture.Path(tb, "../..", name)
 }
 
-// fixturePath1390 returns the path of one replay of fixture.V1390.
-func fixturePath1390(tb testing.TB, name string) string {
+// fixturePathIn returns the path of one replay of fixture.Repeats in
+// version v.
+func fixturePathIn(tb testing.TB, v uint32, name string) string {
 	tb.Helper()
-	return fixture.Path1390(tb, "../..", name)
+	return fixture.PathIn(tb, "../..", v, name)
 }
 
 // f278 and f974 return the paths of the two sample games.
@@ -80,13 +81,16 @@ func TestGolden(t *testing.T) {
 		{"info-probe-dblclick.json", []string{"info", "--json", fixturePath(t, "probe-dblclick.fwr")}},
 		{"dump-probe-delete.jsonl", []string{"dump", "--json", "--type", "0xcb,0xcd,0xce,0xd2,0xd6", fixturePath(t, "probe-delete.fwr")}},
 		{"dump-probe-dblclick-fire.txt", []string{"dump", "--type", "0xc5,0xc6,0xc7,0xca", fixturePath(t, "probe-dblclick.fwr")}},
-		{"info-v1390-damage-weapons.json", []string{"info", "--json", fixturePath1390(t, "damage-weapons.fwr")}},
 	}
 	for _, name := range fixture.Probes {
 		cases = append(cases, goldenCase{"info-" + strings.TrimSuffix(name, ".fwr") + ".txt", []string{"info", fixturePath(t, name)}})
 	}
-	for _, name := range fixture.V1390 {
-		cases = append(cases, goldenCase{"info-v1390-" + strings.TrimSuffix(name, ".fwr") + ".txt", []string{"info", fixturePath1390(t, name)}})
+	for _, v := range fixture.Later {
+		prefix := fmt.Sprintf("info-v%d-", v)
+		cases = append(cases, goldenCase{prefix + "damage-weapons.json", []string{"info", "--json", fixturePathIn(t, v, "damage-weapons.fwr")}})
+		for _, name := range fixture.Repeats {
+			cases = append(cases, goldenCase{prefix + strings.TrimSuffix(name, ".fwr") + ".txt", []string{"info", fixturePathIn(t, v, name)}})
+		}
 	}
 	version, err := json.Marshal(parserVersion())
 	if err != nil {
@@ -697,18 +701,20 @@ func TestDumpState(t *testing.T) {
 	}
 }
 
-// TestDumpState1390: dump decodes the state of version 1390 snapshots
-// (0xe5), weapons included.
-func TestDumpState1390(t *testing.T) {
-	code, out, _ := runCmd(t, "dump", "--json", "--type", "0xe5", fixturePath1390(t, "fire-mg-mortar.fwr"))
-	docs := jsonLines(t, out)
-	if code != 0 || len(docs) < 2 {
-		t.Fatalf("exit %d, %d docs", code, len(docs))
-	}
-	for _, d := range docs[:len(docs)-1] {
-		st, _ := d["state"].(map[string]any)
-		if d["kind"] != "snapshot" || st == nil || st["devices"] == nil {
-			t.Errorf("block %v: %v %v", d["block"], d["kind"], d["state"])
+// TestDumpStateLater: dump decodes the state of version 1390 and 1400
+// snapshots (0xe5), weapons included.
+func TestDumpStateLater(t *testing.T) {
+	for _, v := range fixture.Later {
+		code, out, _ := runCmd(t, "dump", "--json", "--type", "0xe5", fixturePathIn(t, v, "fire-mg-mortar.fwr"))
+		docs := jsonLines(t, out)
+		if code != 0 || len(docs) < 2 {
+			t.Fatalf("%d: exit %d, %d docs", v, code, len(docs))
+		}
+		for _, d := range docs[:len(docs)-1] {
+			st, _ := d["state"].(map[string]any)
+			if d["kind"] != "snapshot" || st == nil || st["devices"] == nil {
+				t.Errorf("%d block %v: %v %v", v, d["block"], d["kind"], d["state"])
+			}
 		}
 	}
 }
@@ -782,11 +788,11 @@ func TestInfoJSON(t *testing.T) {
 	}
 }
 
-// provisionalNote is the warning for a replay of header version 1400.
-const provisionalNote = "provisional: header version 1400 is not known to this parser; decoded with the 1390 layout"
+// provisionalNote is the warning for a replay of header version 1410.
+const provisionalNote = "provisional: header version 1410 is not known to this parser; decoded with the 1400 layout"
 
-// provisionalFile returns a two-player replay of header version 1400 in
-// the 1390 layout.
+// provisionalFile returns a two-player replay of header version 1410 in
+// the 1400 layout.
 func provisionalFile() []byte {
 	s := fwrtest.Setup{
 		Map: "maps/Test/Test.fwe", Recorder: 1, RecorderTeam: 101, Date: "20261023_195552",
@@ -795,12 +801,12 @@ func provisionalFile() []byte {
 			{Slot: 1, ID: 2, Team: 102, Name: "Beta", SteamID: opponentSteamID},
 		},
 	}
-	snap := fwrtest.State{Version: 1390, Lua: []string{"data = { gameFrame = 1, }"}, Nodes: []fwrtest.Node{{ID: 1, Kind: 0xff}}, Materials: []string{"m"}}.Payload()
+	snap := fwrtest.State{Version: 1400, Lua: []string{"data = { gameFrame = 1, }"}, Nodes: []fwrtest.Node{{ID: 1, Kind: 0xff}}, Materials: []string{"m"}}.Payload()
 	recs := [][]byte{fwrtest.Record(snap, true)}
 	for _, p := range [][]byte{fwrtest.Tick(4), fwrtest.Sync(2), fwrtest.Ability(2), fwrtest.Tick(6), fwrtest.Sync(4)} {
-		recs = append(recs, fwrtest.Record(fwrtest.In1390(p), false))
+		recs = append(recs, fwrtest.Record(fwrtest.In1400(p), false))
 	}
-	return fwrtest.File(fwrtest.Header{Version: 1400, Frames: 4, Extra: s.Extra1390()}, bytes.Join(recs, nil))
+	return fwrtest.File(fwrtest.Header{Version: 1410, Frames: 4, Extra: s.Extra1400()}, bytes.Join(recs, nil))
 }
 
 // TestInfoProvisionalPipe: info reads a provisional replay from a pipe, as
@@ -830,7 +836,7 @@ func TestInfoProvisionalPipe(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q: %v", code, errOut, err)
 	}
 	if code != 0 || errOut != "fwr info: warning: "+provisionalNote+"\n" ||
-		s.FormatVersion != 1400 || len(s.Players) != 2 || !slices.Equal(s.Warnings, []string{provisionalNote}) {
+		s.FormatVersion != 1410 || len(s.Players) != 2 || !slices.Equal(s.Warnings, []string{provisionalNote}) {
 		t.Errorf("exit %d, stderr %q, stdout %s", code, errOut, out)
 	}
 }
@@ -838,7 +844,7 @@ func TestInfoProvisionalPipe(t *testing.T) {
 // TestDumpProvisional: dump decodes a provisional replay's records with the
 // layout and ends with the note info gives.
 func TestDumpProvisional(t *testing.T) {
-	code, out, errOut := runCmd(t, "dump", "--json", write(t, t.TempDir(), "v1400.fwr", provisionalFile()))
+	code, out, errOut := runCmd(t, "dump", "--json", write(t, t.TempDir(), "v1410.fwr", provisionalFile()))
 	if code != 0 || errOut != "fwr dump: warning: "+provisionalNote+"\n" {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
@@ -878,8 +884,10 @@ func TestInfoSchema(t *testing.T) {
 	for _, name := range slices.Concat(fixture.Names, fixture.Probes, corpusFiles) {
 		files = append(files, fixturePath(t, name))
 	}
-	for _, name := range fixture.V1390 {
-		files = append(files, fixturePath1390(t, name))
+	for _, v := range fixture.Later {
+		for _, name := range fixture.Repeats {
+			files = append(files, fixturePathIn(t, v, name))
+		}
 	}
 	validate := func(sch *jsonschema.Schema, doc string) error {
 		v, err := jsonschema.UnmarshalJSON(strings.NewReader(doc))

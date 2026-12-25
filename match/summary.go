@@ -46,7 +46,7 @@ const (
 // schema v1.
 type Summary struct {
 	SchemaVersion int               `json:"schema_version"`
-	FormatVersion uint32            `json:"format_version"` // header version: 1383 in game v1.38.2, 1390 in v1.39.0
+	FormatVersion uint32            `json:"format_version"` // header version: 1383 in game v1.38.2, 1390 in v1.39.0, 1400 in v1.40.0
 	Frames        uint32            `json:"frames"`
 	Duration      float64           `json:"duration"` // seconds
 	Ranked        bool              `json:"ranked"`
@@ -57,7 +57,7 @@ type Summary struct {
 	Commanders    []Commander       `json:"commanders,omitempty"` // the sides with a commander
 	Result        *Result           `json:"result,omitempty"`
 	Timelines     []*PlayerTimeline `json:"timelines,omitempty"` // by player ID
-	State         *StateSeries      `json:"state,omitempty"`     // decoded with the 1383 or 1390 layout only
+	State         *StateSeries      `json:"state,omitempty"`     // decoded with a known layout only
 	Losses        []DeviceEvent     `json:"losses,omitempty"`
 	Builds        []DeviceEvent     `json:"builds,omitempty"`
 	DeviceTypes   map[uint16]string `json:"device_types,omitempty"` // type ID to save-name, from the snapshots

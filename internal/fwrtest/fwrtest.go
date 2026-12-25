@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -84,7 +85,8 @@ func put32(b *bytes.Buffer, v uint32) {
 }
 
 // Setup holds the header fields after the fixed ones. Extra lays them out
-// as Header.Extra for version 1383, Extra1390 for version 1390.
+// as Header.Extra for version 1383, Extra1390 and Extra1400 for versions
+// 1390 and 1400.
 type Setup struct {
 	Ranked       bool
 	Options      []string
@@ -96,7 +98,7 @@ type Setup struct {
 	Images       int       // embedded images, each with a small payload
 	CustomTeams  bool      // team records with custom names
 	Commanders   [2]string // save-names of side 1's and side 2's commanders; "" for none
-	Date         string    // version 1390: the date str8 at offset 25
+	Date         string    // from version 1390: the date str8 at offset 25
 }
 
 // Player is one entry of the header's player table.
@@ -115,7 +117,19 @@ type AI struct {
 }
 
 // Extra returns the header bytes from offset 17 to the first block.
-func (s Setup) Extra() []byte {
+func (s Setup) Extra() []byte { return s.extra(nil) }
+
+// Extra1390 returns the header bytes from offset 17 to the first block in
+// version 1390: Extra's with the date at offset 25 and 0x16 more bytes
+// before the ranked flag.
+func (s Setup) Extra1390() []byte { return s.dated(s.Extra()) }
+
+// Extra1400 returns the header bytes from offset 17 to the first block in
+// version 1400: Extra1390's with 8 more bytes before the player table.
+func (s Setup) Extra1400() []byte { return s.dated(s.extra([]byte{1, 2, 3, 4, 5, 6, 7, 8})) }
+
+// extra is Extra with beforePlayers put before the player table.
+func (s Setup) extra(beforePlayers []byte) []byte {
 	var b bytes.Buffer
 	b.Write(make([]byte, 0x33a-17))
 	if s.Ranked {
@@ -137,6 +151,7 @@ func (s Setup) Extra() []byte {
 	put32(&b, 1)
 	put32(&b, s.Recorder)
 	put32(&b, uint32(s.RecorderTeam))
+	b.Write(beforePlayers)
 	put32(&b, uint32(len(s.Players)))
 	for _, p := range s.Players {
 		put32(&b, p.Slot)
@@ -196,15 +211,13 @@ func (s Setup) Extra() []byte {
 	return b.Bytes()
 }
 
-// Extra1390 returns the header bytes from offset 17 to the first block in
-// version 1390: Extra's with the date at offset 25 and 0x16 more bytes
-// before the ranked flag.
-func (s Setup) Extra1390() []byte {
+// dated turns the bytes Extra or extra returns into version 1390's.
+func (s Setup) dated(extra []byte) []byte {
 	var b bytes.Buffer
 	b.Write(make([]byte, 25-17))
 	str8(&b, s.Date)
 	b.Write(make([]byte, 0x350-25-4-len(s.Date)))
-	b.Write(s.Extra()[0x33a-17:])
+	b.Write(extra[0x33a-17:])
 	return b.Bytes()
 }
 
@@ -225,6 +238,17 @@ func In1390(p []byte) []byte {
 	q[0] += d
 	if p[0] != 0xe1 && len(q) > 17 {
 		q[17] += d
+	}
+	return q
+}
+
+// In1400 returns a copy of payload p, a record of 9 bytes or more as header
+// version 1383 writes it, as version 1400 does: In1390's without 8 of the
+// bytes after the type, and a script call (0xe6) with 64 more at its end.
+func In1400(p []byte) []byte {
+	q := slices.Delete(In1390(p), 1, 9)
+	if p[0] == 0xe6 {
+		q = append(q, make([]byte, 64)...)
 	}
 	return q
 }
@@ -392,8 +416,8 @@ func putF32(b []byte, off int, v float32) {
 }
 
 // State is the content of a snapshot payload with its binary state, as
-// Payload lays it out for header version 1383, or for 1390 when Version is
-// 1390.
+// Payload lays it out for header version 1383, or for Version when that is
+// 1390 or 1400.
 type State struct {
 	Version              uint32
 	NextNode, NextDevice uint32
@@ -482,7 +506,7 @@ func (s State) Payload() []byte {
 	le := binary.LittleEndian
 	p := make([]byte, stHeaderEnd)
 	p[0] = 0xe1
-	if s.Version == 1390 {
+	if s.Version >= 1390 {
 		p[0] = 0xe5
 	}
 	le.PutUint32(p[stNextNode:], s.NextNode)
@@ -508,6 +532,9 @@ func (s State) Payload() []byte {
 		putF32(p, blk+132, sl.APM)
 		le.PutUint32(p[blk+140:], uint32(sl.Team))
 		putF32(p, blk+144, sl.Damage)
+	}
+	if s.Version >= 1400 { // 8 bytes fewer after the type, 8 more after the slots
+		p = append(slices.Delete(p, 1, 9), 1, 2, 3, 4, 5, 6, 7, 8)
 	}
 	return s.rest(p)
 }
@@ -567,7 +594,7 @@ func (s State) rest(p []byte) []byte {
 		p = append(p, body...)
 		if d.Weapon {
 			n := 376 - 168
-			if s.Version == 1390 {
+			if s.Version >= 1390 {
 				n += 4 // a 4-byte field at +184
 			}
 			w := make([]byte, n)

@@ -20,12 +20,14 @@ func FuzzTimeline(f *testing.F) {
 			f.Add(b)
 		}
 	}
-	_, blocks := fixture.Read1390(f, "..", "probe-delete.fwr")
-	for _, b := range blocks {
-		f.Add(b)
+	for _, v := range fixture.Later {
+		_, blocks := fixture.ReadIn(f, "..", v, "probe-delete.fwr")
+		for _, b := range blocks {
+			f.Add(b)
+		}
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		for _, v := range []uint32{1383, 1390} {
+		for _, v := range []uint32{1383, 1390, 1400} {
 			tl := NewTimeline(Limits{MaxPlayers: 2, MaxCommands: 8})
 			d := msg.NewDecoder(stream.New(data), msg.DefaultRegistry(), v, msg.Options{})
 			for d.Next() {
@@ -59,12 +61,13 @@ func FuzzBuild(f *testing.F) {
 	for _, name := range fixture.Names {
 		f.Add(fixtureFile(f, name))
 	}
-	f.Add(fixtureFile1390(f, "probe-delete.fwr"))
-	f.Add(relabel(fixtureFile1390(f, "probe-delete.fwr"), 1400))
-	f.Add(relabel(fixtureFile(f, fixture.Names[0]), 1400))
-	f.Add(game(duel(true), fwrtest.Result(0, 1, 101, testSteamID), won(1)))
-	f.Add(gameIn(1390, duel(true), [][]byte{fwrtest.Result(0, 1, 101, testSteamID), won(1)}))
-	for _, v := range []uint32{1383, 1390} {
+	for _, v := range fixture.Later {
+		f.Add(fixtureFileIn(f, v, "probe-delete.fwr"))
+		f.Add(relabel(fixtureFileIn(f, v, "probe-delete.fwr"), v+5))
+	}
+	f.Add(relabel(fixtureFile(f, fixture.Names[0]), 1410))
+	for _, v := range []uint32{1383, 1390, 1400} {
+		f.Add(gameIn(v, duel(true), [][]byte{fwrtest.Result(0, 1, 101, testSteamID), won(1)}))
 		f.Add(stateReplay(v, solo(), []fwrtest.State{
 			snap([]int32{0, 1, 2, 101}, []fwrtest.Device{dev(1, 101, "reactor"), dev(2, 101, "gun")}, nil, nil),
 			snap([]int32{0, 1, 2, 101}, []fwrtest.Device{dev(1, 101, "reactor")}, nil, nil),

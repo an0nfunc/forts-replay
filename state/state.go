@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package state decodes the binary data of a state snapshot (message
-// 0xe1, 0xe5 in header version 1390) for header versions 1383 and 1390: the
-// header's per-team resources and damage counters, the player slots, and
-// the world state after the Lua sections (nodes, devices and struts). The
-// tail after the struts is not decoded.
+// 0xe1, 0xe5 from header version 1390 on) for header versions 1383, 1390 and
+// 1400: the header's per-team resources and damage counters, the player
+// slots, and the world state after the Lua sections (nodes, devices and
+// struts). The tail after the struts is not decoded.
 package state
 
 import (
@@ -25,7 +25,7 @@ var (
 // Version is the header version whose snapshots Parse decodes.
 const Version = 1383
 
-// Header offsets into the payload, byte 0 being the type.
+// Header offsets into the payload in version 1383, byte 0 being the type.
 const (
 	nextNodeAt   = 61
 	nextDeviceAt = 65
@@ -127,23 +127,31 @@ type Link struct {
 	State        uint8 // 0 building, 1 finished, 2 repairing, 3 deconstructing, 4 to 6 shield and portal states
 }
 
-// weaponCounts returns the marker-relative offset of a weapon's beam count
-// in header version v, and false for a version whose snapshots are not
-// decoded. Version 1390 adds a 4-byte field at +184.
-func weaponCounts(v uint32) (int, bool) {
+// layout is what differs between the header versions.
+type layout struct {
+	cut    int // bytes the header tables sit before their 1383 offsets
+	counts int // marker-relative offset of a weapon's beam count
+}
+
+// layoutOf returns the layout of header version v, and false for a version
+// whose snapshots are not decoded. Version 1390 adds a 4-byte field at +184
+// of a weapon; 1400 drops 8 of the bytes after the type.
+func layoutOf(v uint32) (layout, bool) {
 	switch v {
 	case 1383:
-		return 380, true
+		return layout{counts: 380}, true
 	case 1390:
-		return 384, true
+		return layout{counts: 384}, true
+	case 1400:
+		return layout{cut: 8, counts: 384}, true
 	}
-	return 0, false
+	return layout{}, false
 }
 
 // Decodes reports whether ParseVersion decodes the snapshots of header
 // version v.
 func Decodes(v uint32) bool {
-	_, ok := weaponCounts(v)
+	_, ok := layoutOf(v)
 	return ok
 }
 
@@ -156,56 +164,59 @@ func Parse(payload []byte, start int) (*State, error) {
 // ParseVersion decodes one snapshot payload of header version v, as Parse
 // does for version 1383.
 func ParseVersion(v uint32, payload []byte, start int) (*State, error) {
-	counts, ok := weaponCounts(v)
+	l, ok := layoutOf(v)
 	if !ok {
 		return nil, fmt.Errorf("%w: version %d", ErrVersion, v)
 	}
-	if len(payload) < headerEnd {
-		return nil, corrupt("payload of %d bytes ends before offset %d", len(payload), headerEnd)
+	end := headerEnd - l.cut
+	if len(payload) < end {
+		return nil, corrupt("payload of %d bytes ends before offset %d", len(payload), end)
 	}
-	if start < headerEnd || start > len(payload) {
-		return nil, corrupt("world state start %d outside [%d, %d]", start, headerEnd, len(payload))
+	if start < end || start > len(payload) {
+		return nil, corrupt("world state start %d outside [%d, %d]", start, end, len(payload))
 	}
-	s := &State{NextNode: u32At(payload, nextNodeAt), NextDevice: u32At(payload, nextDeviceAt)}
-	if err := s.header(payload); err != nil {
+	s := &State{NextNode: u32At(payload, nextNodeAt-l.cut), NextDevice: u32At(payload, nextDeviceAt-l.cut)}
+	if err := s.header(payload, l.cut); err != nil {
 		return nil, err
 	}
-	if err := s.world(payload, start, counts); err != nil {
+	if err := s.world(payload, start, l.counts); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-// header reads the team tables, the damage counters and the player slots.
-// Damage slots past the last team in use hold garbage, so only slots in
-// use are read.
-func (s *State) header(b []byte) error {
+// header reads the team tables, the damage counters and the player slots,
+// each cut bytes before its 1383 offset. Damage slots past the last team in
+// use hold garbage, so only slots in use are read.
+func (s *State) header(b []byte, cut int) error {
+	i32 := func(off int) int32 { return i32At(b, off-cut) }
+	f32 := func(off int) float32 { return f32At(b, off-cut) }
 	for i := range teamSlots {
-		if u32At(b, teamListAt+4*i) == unusedTeam {
+		if u32At(b, teamListAt+4*i-cut) == unusedTeam {
 			continue
 		}
 		t := Team{
-			ID:            i32At(b, teamListAt+4*i),
-			Metal:         f32At(b, currentAt+12*i+4),
-			Energy:        f32At(b, currentAt+12*i+8),
-			MaxMetal:      f32At(b, maximumAt+12*i+4),
-			MaxEnergy:     f32At(b, maximumAt+12*i+8),
-			FloatedMetal:  f32At(b, floatedAt+12*i+4),
-			FloatedEnergy: f32At(b, floatedAt+12*i+8),
-			DamageDealt:   f32At(b, dealtAt+4*i),
+			ID:            i32(teamListAt + 4*i),
+			Metal:         f32(currentAt + 12*i + 4),
+			Energy:        f32(currentAt + 12*i + 8),
+			MaxMetal:      f32(maximumAt + 12*i + 4),
+			MaxEnergy:     f32(maximumAt + 12*i + 8),
+			FloatedMetal:  f32(floatedAt + 12*i + 4),
+			FloatedEnergy: f32(floatedAt + 12*i + 8),
+			DamageDealt:   f32(dealtAt + 4*i),
 		}
 		if !finite(t.Metal, t.Energy, t.MaxMetal, t.MaxEnergy, t.FloatedMetal, t.FloatedEnergy, t.DamageDealt) {
 			return corrupt("non-finite counter of team %d", t.ID)
 		}
 		s.Teams = append(s.Teams, t)
 	}
-	s.DamageTaken = [2]float32{f32At(b, takenAt), f32At(b, takenAt+4)}
+	s.DamageTaken = [2]float32{f32(takenAt), f32(takenAt + 4)}
 	if !finite(s.DamageTaken[:]...) {
 		return corrupt("non-finite damage taken")
 	}
 	for k := range numSlots {
 		blk := slotBlockAt + slotBlockLen*k
-		sl := Slot{Team: i32At(b, slotTeamAt+4*k), APM: f32At(b, blk+132), Damage: f32At(b, blk+144)}
+		sl := Slot{Team: i32(slotTeamAt + 4*k), APM: f32(blk + 132), Damage: f32(blk + 144)}
 		if !finite(sl.APM, sl.Damage) {
 			return corrupt("non-finite counter of player slot %d", k)
 		}
@@ -215,7 +226,7 @@ func (s *State) header(b []byte) error {
 }
 
 // world reads the node, device, material and link tables from start;
-// counts is the offset weaponCounts returns.
+// counts is the version's layout.counts.
 func (s *State) world(b []byte, start, counts int) error {
 	m := bytes.Index(b[start:], []byte(nodeMark))
 	if m < 4 {
