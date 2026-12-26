@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/an0nfunc/forts-replay/compare/v0.6.0...v0.7.0) (2026-12-26)
+
+
+### Features
+
+* decode game v1.40.0 replays (header version 1400) ([74276b0](https://github.com/an0nfunc/forts-replay/commit/74276b0b286ba7db318411f80ff5795c82adab21))
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/ulikunitz/xz to v0.5.18 ([258568d](https://github.com/an0nfunc/forts-replay/commit/258568d9b467f4d86651a73872ad27d919b50286))
+
 ## [0.6.0](https://github.com/an0nfunc/forts-replay/compare/v0.5.0...v0.6.0) (2026-10-27)
 
 
